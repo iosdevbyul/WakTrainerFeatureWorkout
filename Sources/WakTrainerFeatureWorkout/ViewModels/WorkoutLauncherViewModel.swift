@@ -34,6 +34,7 @@ final class WorkoutLauncherViewModel:
         Equatable {
         case workout(WorkoutDefinition)
         case catalog
+        case routines
         case recovered(
             WorkoutDefinition,
             StoredWorkoutSession
@@ -46,6 +47,8 @@ final class WorkoutLauncherViewModel:
 
             case .catalog:
                 "catalog"
+            case .routines:
+                "routines"
 
             case .recovered(
                 _,
@@ -172,6 +175,15 @@ final class WorkoutLauncherViewModel:
     func openCatalog() {
         closeLauncher()
         destination = .catalog
+    }
+
+    func openRoutines() {
+        guard recoverableSession == nil else {
+            errorMessage = "Finish or discard the saved workout before starting a routine."
+            return
+        }
+        closeLauncher()
+        destination = .routines
     }
 
     func openRecoverableWorkout() {

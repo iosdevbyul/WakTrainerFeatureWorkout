@@ -42,6 +42,7 @@ struct WorkoutSessionView: View {
         workout: WorkoutDefinition,
         restoredSession:
             StoredWorkoutSession? = nil,
+        initialRoutine: WorkoutRoutine? = nil,
         sessionRepository:
             (any WorkoutSessionRepository)? = nil,
         weightUnit: WorkoutWeightUnit = .kg,
@@ -83,6 +84,7 @@ struct WorkoutSessionView: View {
                     workout: workout,
                     restoredSession:
                         restoredSession,
+                    initialRoutine: initialRoutine,
                     strengthLocationPolicy: strengthLocationPolicy,
                     sessionRepository:
                         resolvedRepository
@@ -186,11 +188,9 @@ struct WorkoutSessionView: View {
                     exercise,
                     equipment in
 
-                    _ = viewModel.beginStrengthExercise(
-                        exercise,
-                        equipment: equipment
-                    )
-                    isExercisePickerPresented = false
+                    if viewModel.beginStrengthExercise(exercise, equipment: equipment) {
+                        isExercisePickerPresented = false
+                    }
                     // Selecting an exercise should never start recording.
                 }
             )
@@ -225,7 +225,7 @@ struct WorkoutSessionView: View {
                 alignment: .leading,
                 spacing: 4
             ) {
-                Text(workout.name)
+                Text(viewModel.routineExecution?.plan.name ?? workout.name)
                     .font(.headline)
 
                 CapsuleTimerView(
@@ -398,6 +398,9 @@ struct WorkoutSessionView: View {
 
             ScrollView {
                 VStack(spacing: 16) {
+                    if let execution = viewModel.routineExecution {
+                        routinePlanCard(execution)
+                    }
                     if let activeExercise =
                             viewModel
                                 .activeStrengthExercise {
@@ -461,6 +464,7 @@ struct WorkoutSessionView: View {
                                 radius: 16
                             )
                         )
+                        .disabled(viewModel.routineExecution != nil && viewModel.isResting)
                     }
 
                 }
@@ -489,6 +493,39 @@ struct WorkoutSessionView: View {
                 }
             )
         }
+    }
+
+    private func routinePlanCard(_ execution: RoutineExecution) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Routine Plan").font(.headline)
+            ForEach(execution.plan.exercises) { exercise in
+                let completed = viewModel.completedRoutineSets(for: exercise)
+                Button {
+                    _ = viewModel.selectRoutineExercise(exercise.id)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(exercise.name)
+                            Text(exercise.equipment.displayName).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(execution.skippedExerciseIDs.contains(exercise.id) ? "Skipped" : "\(completed)/\(exercise.sets.count) sets")
+                            .font(.caption.monospacedDigit())
+                        if execution.activeExerciseID == exercise.id {
+                            Image(systemName: "checkmark.circle.fill")
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.isResting)
+            }
+            if execution.activeExerciseID != nil && viewModel.timerState == .running {
+                Button("Skip Remaining Sets") { viewModel.skipActiveRoutineExercise() }
+                    .disabled(viewModel.isResting)
+            }
+        }
+        .padding(16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var chooseExerciseCard:
@@ -596,6 +633,7 @@ struct WorkoutSessionView: View {
                     true
             }
             .buttonStyle(.bordered)
+            .disabled(viewModel.routineExecution != nil && viewModel.isResting)
         }
         .padding(16)
         .background(
@@ -674,7 +712,7 @@ struct WorkoutSessionView: View {
                             Label("Switch", systemImage: "arrow.left.arrow.right")
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(viewModel.timerState == .idle)
+                        .disabled(viewModel.timerState == .idle || (viewModel.routineExecution != nil && viewModel.isResting))
                     } else {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.secondary)

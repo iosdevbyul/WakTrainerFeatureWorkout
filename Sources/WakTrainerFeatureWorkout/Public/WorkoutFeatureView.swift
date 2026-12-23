@@ -20,6 +20,7 @@ public struct WorkoutFeatureView: View {
         WorkoutCategory
     private let restoredSession:
         StoredWorkoutSession?
+    private let initialRoutine: WorkoutRoutine?
     private let sessionRepository:
         (any WorkoutSessionRepository)?
     private let preferenceStore:
@@ -63,6 +64,7 @@ public struct WorkoutFeatureView: View {
     init(
         initialWorkout:
             WorkoutDefinition?,
+        initialRoutine: WorkoutRoutine? = nil,
         initialCategory:
             WorkoutCategory = .strength,
         restoredSession:
@@ -93,6 +95,7 @@ public struct WorkoutFeatureView: View {
             initialCategory
         self.restoredSession =
             restoredSession
+        self.initialRoutine = initialRoutine
         self.sessionRepository =
             sessionRepository
         self.preferenceStore =
@@ -154,6 +157,7 @@ public struct WorkoutFeatureView: View {
                     restoredSessionForWorkout(
                         workout
                     ),
+                initialRoutine: initialRoutine,
                 sessionRepository:
                     sessionRepository,
                 weightUnit: weightUnit,
