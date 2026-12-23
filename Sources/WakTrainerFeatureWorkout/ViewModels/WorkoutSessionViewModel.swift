@@ -791,6 +791,18 @@ final class WorkoutSessionViewModel: ObservableObject {
         repetitions: Int,
         isWarmup: Bool
     ) -> Bool {
+        updateStrengthSet(id: id, weightKilograms: weightKilograms, repetitions: repetitions,
+                          isWarmup: isWarmup, effort: strengthSets.first(where: { $0.id == id })?.effort)
+    }
+
+    @discardableResult
+    func updateStrengthSet(
+        id: UUID,
+        weightKilograms: Double?,
+        repetitions: Int,
+        isWarmup: Bool,
+        effort: StrengthSetEffort?
+    ) -> Bool {
         guard workout.category == .strength,
               timerState != .idle,
               let equipment = activeStrengthEquipment,
@@ -808,6 +820,7 @@ final class WorkoutSessionViewModel: ObservableObject {
         }
         strengthSets[index].repetitions = repetitions
         strengthSets[index].isWarmup = isWarmup
+        strengthSets[index].effort = effort
 
         Task { await saveCheckpoint() }
         return true

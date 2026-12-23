@@ -74,9 +74,9 @@ struct StrengthSetRecorderView: View {
         }
         .sheet(item: $editingSet) { set in
             StrengthSetEditSheet(set: set, weightUnit: weightUnit,
-                                 requiresWeight: requiresWeightInput) { weight, reps, warmup in
+                                 requiresWeight: requiresWeightInput) { weight, reps, warmup, effort in
                 viewModel.updateStrengthSet(id: set.id, weightKilograms: weight,
-                                            repetitions: reps, isWarmup: warmup)
+                                            repetitions: reps, isWarmup: warmup, effort: effort)
             } onDelete: {
                 viewModel.deleteStrengthSet(id: set.id)
             }
@@ -509,16 +509,17 @@ private struct StrengthSetEditSheet: View {
     let set: StrengthSetRecord
     let weightUnit: WorkoutWeightUnit
     let requiresWeight: Bool
-    let onSave: (Double?, Int, Bool) -> Bool
+    let onSave: (Double?, Int, Bool, StrengthSetEffort?) -> Bool
     let onDelete: () -> Bool
     @State private var showDeleteConfirmation = false
 
     @State private var weight: String
     @State private var reps: String
     @State private var warmup: Bool
+    @State private var effort: StrengthSetEffort?
 
     init(set: StrengthSetRecord, weightUnit: WorkoutWeightUnit,
-         requiresWeight: Bool, onSave: @escaping (Double?, Int, Bool) -> Bool,
+         requiresWeight: Bool, onSave: @escaping (Double?, Int, Bool, StrengthSetEffort?) -> Bool,
          onDelete: @escaping () -> Bool) {
         self.set = set
         self.weightUnit = weightUnit
@@ -530,6 +531,7 @@ private struct StrengthSetEditSheet: View {
         } ?? "")
         _reps = State(initialValue: set.repetitions.map(String.init) ?? "")
         _warmup = State(initialValue: set.isWarmup)
+        _effort = State(initialValue: set.effort)
     }
 
     var body: some View {
@@ -541,6 +543,7 @@ private struct StrengthSetEditSheet: View {
                 }
                 TextField("Repetitions", text: $reps).keyboardType(.numberPad)
                 Toggle("Warm-up Set", isOn: $warmup)
+                RoutineEffortPicker(title: "Actual effort", effort: $effort)
                 Section {
                     Button("Delete Set", role: .destructive) {
                         showDeleteConfirmation = true
@@ -563,7 +566,7 @@ private struct StrengthSetEditSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         if let count = Int(reps),
-                           onSave(parsedWeight, count, warmup) {
+                           onSave(parsedWeight, count, warmup, effort) {
                             dismiss()
                         }
                     }

@@ -34,6 +34,10 @@ struct WorkoutReportView: View {
                 header
                 summarySection
 
+                if let progress = RoutineWorkoutProgress.evaluate(viewModel.session) {
+                    routineProgressSection(progress)
+                }
+
                 if hasHeartData {
                     heartSection
                 }
@@ -198,6 +202,51 @@ struct WorkoutReportView: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private func routineProgressSection(_ progress: RoutineWorkoutProgress) -> some View {
+        reportSection(title: "Routine Progress") {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(progress.routineName).font(.headline)
+                Text("\(progress.completedPlannedSets) / \(progress.plannedSets) planned sets recorded")
+                    .font(.subheadline.monospacedDigit())
+                if progress.additionalSets > 0 {
+                    Text("\(progress.additionalSets) additional sets")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                ForEach(progress.exercises) { item in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(item.exercise.name).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("\(item.completedPlannedSets)/\(item.plannedSets)")
+                                .font(.subheadline.monospacedDigit())
+                        }
+                        Text(item.exercise.equipment.displayName)
+                            .font(.caption).foregroundStyle(.secondary)
+                        if item.wasSkipped && item.remainingSets > 0 {
+                            Text("Remaining sets skipped").font(.caption).foregroundStyle(.secondary)
+                        } else if item.remainingSets > 0 {
+                            Text("\(item.remainingSets) planned sets not recorded")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if item.additionalSets > 0 {
+                            Text("\(item.additionalSets) additional sets")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Divider()
+                }
+
+                if progress.unplannedSets > 0 {
+                    Text("\(progress.unplannedSets) sets from exercises outside the routine")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text("Counts reflect sets recorded, not whether planned weight, repetitions or effort targets were met.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -957,11 +1006,19 @@ struct WorkoutReportView: View {
 
             Spacer()
 
-            Text(
-                strengthSetValue(set)
-            )
-            .fontWeight(.semibold)
-            .monospacedDigit()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(strengthSetValue(set))
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                if let rpe = set.effort?.rpe {
+                    Text("RPE \(rpe, specifier: "%.1f")")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let rir = set.effort?.rir {
+                    Text("RIR \(rir)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         .padding(.vertical, 4)
     }
