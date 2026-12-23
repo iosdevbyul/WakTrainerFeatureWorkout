@@ -631,7 +631,8 @@ final class WorkoutSessionViewModel: ObservableObject {
         weightKilograms: Double?,
         repetitions: Int,
         isWarmup: Bool = false,
-        startRest: Bool = false
+        startRest: Bool = false,
+        effort: StrengthSetEffort? = nil
     ) -> Bool {
         guard workout.category == .strength,
               timerManager.isRunning,
@@ -668,7 +669,8 @@ final class WorkoutSessionViewModel: ObservableObject {
                     repetitions,
                 endDate: Date(),
                 isWarmup: isWarmup,
-                isCompleted: true
+                isCompleted: true,
+                effort: effort
             )
         )
 
