@@ -16,7 +16,7 @@ struct WorkoutRoutineFlowView: View {
     let onWorkoutUpdate: ((WorkoutLiveSnapshot) -> Void)?
 
     @State private var routines: [WorkoutRoutine] = []
-    @State private var editing: WorkoutRoutine?
+    @State private var creationSheet: RoutineLibrarySheet?
     @State private var selected: WorkoutRoutine?
     @State private var error: String?
     @State private var pendingDeletion: WorkoutRoutine?
@@ -76,7 +76,7 @@ struct WorkoutRoutineFlowView: View {
                             }
                             .disabled(sessionRepository == nil)
                             Menu("Manage") {
-                                Button("Edit") { editing = routine }
+                                Button("Edit") { creationSheet = .editor(routine) }
                                 Button("Duplicate") { duplicate(routine) }
                                 Button("Delete", role: .destructive) { pendingDeletion = routine }
                             }
@@ -89,16 +89,28 @@ struct WorkoutRoutineFlowView: View {
                         Button("Close", action: onCancel)
                     }
                     ToolbarItem(placement: .primaryAction) {
-                        Button("New") { editing = WorkoutRoutine(name: "") }
-                            .disabled(repository == nil)
+                        Menu("New") {
+                            Button("Blank Routine") {
+                                creationSheet = .editor(WorkoutRoutine(name: ""))
+                            }
+                            Button("From Previous Workout") {
+                                creationSheet = .history
+                            }
+                            .disabled(sessionRepository == nil)
+                        }
+                        .disabled(repository == nil)
                     }
                 }
                 .task { reload() }
-                .sheet(item: $editing) { draft in
-                    WorkoutRoutineEditorView(routine: draft, weightUnit: weightUnit) { revised in
-                        guard let repository else { throw RoutineLibraryError.unavailable }
-                        try repository.saveRoutine(revised)
-                        reload()
+                .sheet(item: $creationSheet) { sheet in
+                    switch sheet {
+                    case .editor(let draft):
+                        WorkoutRoutineEditorView(routine: draft, weightUnit: weightUnit,
+                                                 onSave: saveRoutine)
+                    case .history:
+                        WorkoutRoutineHistoryPicker(sessionRepository: sessionRepository,
+                                                    weightUnit: weightUnit,
+                                                    onSave: saveRoutine)
                     }
                 }
                 .confirmationDialog("Delete routine?", isPresented: Binding(
@@ -117,6 +129,12 @@ struct WorkoutRoutineFlowView: View {
                 } message: { Text(error ?? "") }
             }
         }
+    }
+
+    private func saveRoutine(_ revised: WorkoutRoutine) throws {
+        guard let repository else { throw RoutineLibraryError.unavailable }
+        try repository.saveRoutine(revised)
+        reload()
     }
 
     private func reload() {
@@ -140,6 +158,115 @@ struct WorkoutRoutineFlowView: View {
             try repository.deleteRoutine(id: routine.id)
             reload()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private enum RoutineLibrarySheet: Identifiable {
+    case editor(WorkoutRoutine)
+    case history
+
+    var id: String {
+        switch self {
+        case .editor(let routine): return routine.id.uuidString
+        case .history: return "history"
+        }
+    }
+}
+
+private struct RoutineHistoryCandidate: Identifiable {
+    let session: WorkoutSession
+    let routine: WorkoutRoutine
+    var id: UUID { session.id }
+}
+
+/// Uses only the account-scoped completed history provided by the launcher.
+/// A candidate opens the existing editor; no routine is saved until Save.
+@MainActor
+private struct WorkoutRoutineHistoryPicker: View {
+    @Environment(\.dismiss) private var dismiss
+    let sessionRepository: (any WorkoutSessionRepository)?
+    let weightUnit: WorkoutWeightUnit
+    let onSave: (WorkoutRoutine) throws -> Void
+    @State private var candidates: [RoutineHistoryCandidate] = []
+    @State private var draft: WorkoutRoutine?
+    @State private var isLoading = true
+    @State private var error: String?
+
+    var body: some View {
+        if let draft {
+            WorkoutRoutineEditorView(routine: draft, weightUnit: weightUnit, onSave: onSave)
+        } else {
+            NavigationStack {
+                List {
+                    if isLoading {
+                        ProgressView("Loading Workouts")
+                    } else if let error {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(error).foregroundStyle(.secondary)
+                            Button("Retry") { Task { await load() } }
+                        }
+                    } else if candidates.isEmpty {
+                        Text("Record a strength workout with completed sets first.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Section {
+                            ForEach(candidates) { candidate in
+                                Button {
+                                    draft = candidate.routine
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(candidate.session.workout.name)
+                                            .font(.headline)
+                                        Text((candidate.session.timing.endDate ?? candidate.session.timing.startDate)
+                                            .formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption).foregroundStyle(.secondary)
+                                        Text("\(candidate.routine.exercises.count) exercises · \(candidate.routine.exercises.reduce(0) { $0 + $1.sets.count }) sets")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } footer: {
+                            Text("Review the copied sets and targets before saving. Only usable completed sets are copied; recorded effort is not turned into a target.")
+                        }
+                    }
+                }
+                .navigationTitle("Previous Workouts")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                    }
+                }
+                .task { await load() }
+            }
+        }
+    }
+
+    private func load() async {
+        isLoading = true
+        error = nil
+        defer { isLoading = false }
+        do {
+            guard let sessionRepository else { throw RoutineLibraryError.unavailable }
+            let history = try await sessionRepository.fetchSessions()
+            guard !Task.isCancelled else { return }
+            let ordered = history.sorted {
+                let lhs = $0.session.timing.endDate ?? .distantPast
+                let rhs = $1.session.timing.endDate ?? .distantPast
+                if lhs == rhs { return $0.session.id.uuidString < $1.session.id.uuidString }
+                return lhs > rhs
+            }
+            var items: [RoutineHistoryCandidate] = []
+            for stored in ordered {
+                if let routine = RoutineDraftFromHistory.make(from: stored) {
+                    items.append(RoutineHistoryCandidate(session: stored.session, routine: routine))
+                    if items.count == 50 { break }
+                }
+            }
+            candidates = items
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
     }
 }
 
