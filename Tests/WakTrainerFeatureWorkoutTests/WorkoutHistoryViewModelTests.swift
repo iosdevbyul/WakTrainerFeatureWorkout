@@ -226,6 +226,44 @@ struct WorkoutHistoryViewModelTests {
         #expect(model.sessions == [original])
     }
 
+    @Test("strength analytics reloads completed account history after a recorded set edit")
+    func strengthAnalyticsReloadsEditedHistory() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let record = WorkoutExerciseRecord(exerciseID: "leg_press", name: "Leg Press",
+            kind: .strength, strengthEquipment: .machine, startDate: start,
+            strengthSets: [StrengthSetRecord(setNumber: 1, weightKilograms: 80,
+                repetitions: 10, isCompleted: true)])
+        var session = WorkoutSession(
+            workout: WorkoutIdentity(workoutID: "strength_training", name: "Strength Training",
+                category: "strength", type: .staticWorkout),
+            timing: WorkoutTiming(startDate: start, endDate: start.addingTimeInterval(600)),
+            exerciseRecords: [record])
+        let repository = HistoryMockWorkoutSessionRepository(allSessions: [
+            StoredWorkoutSession(session: session, persistenceState: .completed,
+                syncState: .pending, updatedAt: start.addingTimeInterval(600))
+        ])
+        let model = StrengthTrainingAnalyticsViewModel(sessionRepository: repository)
+        await model.load(asOf: start.addingTimeInterval(3600))
+        #expect(model.result?.exercises.first?.points.first?.maximumWeightKilograms == 80)
+        #expect(model.errorMessage == nil)
+        session.exerciseRecords[0].strengthSets[0].weightKilograms = 85
+        repository.allSessions = [
+            StoredWorkoutSession(session: session, persistenceState: .completed,
+                syncState: .pending, updatedAt: start.addingTimeInterval(1200))
+        ]
+        await model.load(asOf: start.addingTimeInterval(3600))
+        #expect(model.result?.exercises.first?.points.first?.maximumWeightKilograms == 85)
+        #expect(model.result?.exercises.first?.points.first?.loggedVolumeKilograms == 850)
+    }
+
+    @Test("analytics reports missing account-scoped storage")
+    func analyticsMissingStorage() async {
+        let model = StrengthTrainingAnalyticsViewModel(sessionRepository: nil)
+        await model.load()
+        #expect(model.result == nil)
+        #expect(model.errorMessage == "Workout history storage is unavailable.")
+    }
+
     @Test("missing storage exposes an English error")
     func missingStorageExposesError() async {
         let viewModel =

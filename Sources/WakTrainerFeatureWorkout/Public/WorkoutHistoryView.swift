@@ -73,8 +73,23 @@ public struct WorkoutHistoryView: View {
         Group {
             if selectedDate == nil {
                 ScrollView {
-                    content
-                        .padding()
+                    VStack(spacing: 16) {
+                        if selectedSessionID == nil {
+                            NavigationLink {
+                                StrengthTrainingAnalyticsView(sessionRepository: sessionRepository)
+                            } label: {
+                                Text("Training Analytics")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(14)
+                                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("workout.trainingAnalytics")
+                        }
+                        content
+                    }
+                    .padding()
                 }
             } else {
                 content
