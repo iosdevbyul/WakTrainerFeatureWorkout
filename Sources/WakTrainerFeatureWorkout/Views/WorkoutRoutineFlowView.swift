@@ -106,7 +106,7 @@ struct WorkoutRoutineFlowView: View {
                     switch sheet {
                     case .editor(let draft):
                         WorkoutRoutineEditorView(routine: draft, weightUnit: weightUnit,
-                                                 onSave: saveRoutine)
+                                                 sessionRepository: sessionRepository, onSave: saveRoutine)
                     case .history:
                         WorkoutRoutineHistoryPicker(sessionRepository: sessionRepository,
                                                     weightUnit: weightUnit,
@@ -194,7 +194,8 @@ private struct WorkoutRoutineHistoryPicker: View {
 
     var body: some View {
         if let draft {
-            WorkoutRoutineEditorView(routine: draft, weightUnit: weightUnit, onSave: onSave)
+            WorkoutRoutineEditorView(routine: draft, weightUnit: weightUnit,
+                                     sessionRepository: sessionRepository, onSave: onSave)
         } else {
             NavigationStack {
                 List {
@@ -280,14 +281,18 @@ private struct WorkoutRoutineEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: WorkoutRoutine
     @State private var choosingExercise = false
+    @State private var reviewingProgression = false
     @State private var error: String?
     let weightUnit: WorkoutWeightUnit
+    let sessionRepository: (any WorkoutSessionRepository)?
     let onSave: (WorkoutRoutine) throws -> Void
 
     init(routine: WorkoutRoutine, weightUnit: WorkoutWeightUnit,
+         sessionRepository: (any WorkoutSessionRepository)? = nil,
          onSave: @escaping (WorkoutRoutine) throws -> Void) {
         _draft = State(initialValue: routine)
         self.weightUnit = weightUnit
+        self.sessionRepository = sessionRepository
         self.onSave = onSave
     }
 
@@ -321,6 +326,16 @@ private struct WorkoutRoutineEditorView: View {
                     } header: { Text(exercise.name) }
                 }
                 Button("Add Exercise") { choosingExercise = true }
+                if sessionRepository != nil {
+                    Section {
+                        Button("Review Next Targets") { reviewingProgression = true }
+                            .disabled((try? draft.validate()) == nil || !draft.exercises.contains(where: { exercise in
+                                exercise.sets.contains { $0.kind == .working }
+                            }))
+                    } footer: {
+                        Text("Compare recent matching workouts before changing planned targets.")
+                    }
+                }
             }
             .navigationTitle("Edit Routine")
             .toolbar {
@@ -348,6 +363,12 @@ private struct WorkoutRoutineEditorView: View {
                             name: exercise.name, equipment: equipment, sets: [RoutineSet()]))
                     }
                 )
+            }
+            .sheet(isPresented: $reviewingProgression) {
+                if let sessionRepository {
+                    RoutineProgressionReviewView(routine: draft, sessionRepository: sessionRepository,
+                                                 weightUnit: weightUnit, onApply: { draft = $0 })
+                }
             }
             .alert("Check Routine", isPresented: Binding(
                 get: { error != nil }, set: { if !$0 { error = nil } }
