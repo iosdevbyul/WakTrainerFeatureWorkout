@@ -448,8 +448,13 @@ struct RoutineEffortPicker: View {
     @Binding var effort: StrengthSetEffort?
 
     private var options: [String] {
-        let values = ["None"] + (2...20).map { "RPE " + String(Double($0) / 2) }
-            + (0...20).map { "RIR " + String($0) }
+        var values: [String] = ["None"]
+        for step in 2...20 {
+            values.append("RPE " + String(Double(step) / 2.0))
+        }
+        for repetitions in 0...20 {
+            values.append("RIR " + String(repetitions))
+        }
         let current = selected
         return values.contains(current) ? values : values + [current]
     }
