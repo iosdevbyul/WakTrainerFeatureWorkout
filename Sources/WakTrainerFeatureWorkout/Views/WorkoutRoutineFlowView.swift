@@ -75,6 +75,8 @@ struct WorkoutRoutineFlowView: View {
                                 catch { self.error = error.localizedDescription }
                             }
                             .disabled(sessionRepository == nil)
+                            Button("View History") { creationSheet = .routineHistory(routine) }
+                                .disabled(sessionRepository == nil)
                             Menu("Manage") {
                                 Button("Edit") { creationSheet = .editor(routine) }
                                 Button("Duplicate") { duplicate(routine) }
@@ -107,6 +109,10 @@ struct WorkoutRoutineFlowView: View {
                     case .editor(let draft):
                         WorkoutRoutineEditorView(routine: draft, weightUnit: weightUnit,
                                                  sessionRepository: sessionRepository, onSave: saveRoutine)
+                    case .routineHistory(let routine):
+                        if let sessionRepository {
+                            RoutineHistoryView(routine: routine, sessionRepository: sessionRepository, weightUnit: weightUnit)
+                        }
                     case .history:
                         WorkoutRoutineHistoryPicker(sessionRepository: sessionRepository,
                                                     weightUnit: weightUnit,
@@ -163,11 +169,13 @@ struct WorkoutRoutineFlowView: View {
 
 private enum RoutineLibrarySheet: Identifiable {
     case editor(WorkoutRoutine)
+    case routineHistory(WorkoutRoutine)
     case history
 
     var id: String {
         switch self {
-        case .editor(let routine): return routine.id.uuidString
+        case .editor(let routine): return "editor-" + routine.id.uuidString
+        case .routineHistory(let routine): return "history-" + routine.id.uuidString
         case .history: return "history"
         }
     }
