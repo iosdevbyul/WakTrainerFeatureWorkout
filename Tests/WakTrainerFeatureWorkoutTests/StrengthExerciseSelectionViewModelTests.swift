@@ -23,6 +23,34 @@ struct StrengthExerciseSelectionViewModelTests {
     }
 
     @Test
+    func catalogHasValidMuscleTargetsForEveryExercise() async throws {
+        let exercises = try await LocalStrengthExerciseCatalogRepository().fetchExercises()
+        #expect(exercises.count == 146)
+        for exercise in exercises {
+            let targets = try #require(exercise.muscleTargets)
+            #expect(!targets.primary.isEmpty)
+            #expect(Set(targets.primary).count == targets.primary.count)
+            #expect(Set(targets.secondary).count == targets.secondary.count)
+            #expect(Set(targets.primary).isDisjoint(with: Set(targets.secondary)))
+        }
+    }
+
+    @Test
+    func representativeExerciseClassifications() async throws {
+        let exercises = try await LocalStrengthExerciseCatalogRepository().fetchExercises()
+        let byID = Dictionary(uniqueKeysWithValues: exercises.map { ($0.id, $0) })
+        let bench = try #require(byID["bench_press"]?.muscleTargets)
+        #expect(bench.primary == [.chest])
+        #expect(bench.secondary.contains(.triceps))
+        #expect(byID["leg_extension"]?.muscleTargets?.primary == [.quadriceps])
+        #expect(byID["seated_leg_curl"]?.muscleTargets?.primary == [.hamstrings])
+        #expect(byID["lat_pulldown"]?.muscleTargets?.primary == [.lats])
+        #expect(byID["lateral_raise"]?.muscleTargets?.primary == [.lateralDeltoids])
+        #expect(byID["triceps_pushdown"]?.muscleTargets?.primary == [.triceps])
+        #expect(byID["cable_crunch"]?.muscleTargets?.primary == [.abdominals])
+    }
+
+    @Test
     func loadExercisesReturnsStrengthExerciseCatalog()
         async {
         let expected = [

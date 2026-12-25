@@ -631,7 +631,8 @@ final class WorkoutSessionViewModel: ObservableObject {
         weightKilograms: Double?,
         repetitions: Int,
         isWarmup: Bool = false,
-        startRest: Bool = false
+        startRest: Bool = false,
+        effort: StrengthSetEffort? = nil
     ) -> Bool {
         guard workout.category == .strength,
               timerManager.isRunning,
@@ -668,7 +669,8 @@ final class WorkoutSessionViewModel: ObservableObject {
                     repetitions,
                 endDate: Date(),
                 isWarmup: isWarmup,
-                isCompleted: true
+                isCompleted: true,
+                effort: effort
             )
         )
 
@@ -693,7 +695,7 @@ final class WorkoutSessionViewModel: ObservableObject {
         isWarmup: Bool
     ) -> Bool {
         guard workout.category == .strength,
-              timerState != .idle,
+              timerManager.state != .idle,
               let equipment = activeStrengthEquipment,
               let index = strengthSets.firstIndex(where: { $0.id == id }),
               repetitions > 0 else {
@@ -717,7 +719,7 @@ final class WorkoutSessionViewModel: ObservableObject {
     @discardableResult
     func deleteStrengthSet(id: UUID) -> Bool {
         guard workout.category == .strength,
-              timerState != .idle,
+              timerManager.state != .idle,
               let index = strengthSets.firstIndex(where: { $0.id == id }) else {
             return false
         }

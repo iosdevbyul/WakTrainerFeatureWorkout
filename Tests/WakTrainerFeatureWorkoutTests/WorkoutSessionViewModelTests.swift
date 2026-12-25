@@ -306,6 +306,30 @@ struct WorkoutSessionViewModelTests {
     }
 
     @Test
+    func strengthSetEffortIsPreservedThroughEditingAndWorkoutCompletion() async throws {
+        let viewModel = makeStrengthViewModel()
+        let effort = try #require(StrengthSetEffort(rpe: 8.5))
+        #expect(viewModel.beginStrengthExercise(squatDefinition, equipment: .barbell))
+        await viewModel.startWorkout()
+
+        #expect(viewModel.recordStrengthSet(
+            weightKilograms: 80, repetitions: 8, startRest: true, effort: effort
+        ))
+        #expect(viewModel.finishRestAndStartNextSet())
+        let set = try #require(viewModel.strengthSets.first)
+        #expect(viewModel.updateStrengthSet(
+            id: set.id, weightKilograms: 85, repetitions: 7, isWarmup: false
+        ))
+        #expect(viewModel.recordStrengthSet(weightKilograms: 85, repetitions: 6))
+        let session = await viewModel.finishWorkout()
+        let recorded = try #require(session.exerciseRecords.first)
+        #expect(recorded.strengthSets.count == 2)
+        #expect(recorded.strengthSets.first?.effort == effort)
+        #expect(recorded.strengthSets.first?.weightKilograms == 85)
+        #expect(recorded.strengthSets.last?.effort == nil)
+    }
+
+    @Test
     func strengthWorkoutStoresMultipleExercisesInOneSession() async throws {
         let viewModel = makeStrengthViewModel()
 
