@@ -15,7 +15,7 @@
       "location": "https://github.com/iosdevbyul/WakTrainerDomainWorkout",
       "state": {
         "branch": "main",
-        "revision": "1f0b1aa1c7d4f0aa871dd421dde57660602b068e"
+        "revision": "5276a91701f2431b28dfa46541b83f22316fed86"
       }
     },
     {
@@ -51,7 +51,7 @@
       "location": "https://github.com/iosdevbyul/WakTrainerServiceWorkoutStorage",
       "state": {
         "branch": "main",
-        "revision": "35a55047ebec8bfba11d1438d67ff2568745b933"
+        "revision": "c1c36455fd872a3491ce93bb359f92c1051640e9"
       }
     }
   ],
