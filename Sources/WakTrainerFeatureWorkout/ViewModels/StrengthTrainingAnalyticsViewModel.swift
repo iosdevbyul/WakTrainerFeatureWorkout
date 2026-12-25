@@ -5,6 +5,8 @@ import WakTrainerDomainWorkout
 @MainActor
 final class StrengthTrainingAnalyticsViewModel: ObservableObject {
     @Published private(set) var result: StrengthTrainingAnalyticsResult?
+    @Published private(set) var personalRecords: [StrengthExercisePersonalRecords] = []
+    @Published private(set) var recordsAsOf: Date?
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
 
@@ -21,6 +23,8 @@ final class StrengthTrainingAnalyticsViewModel: ObservableObject {
         guard !isLoading else { return }
         guard let sessionRepository else {
             result = nil
+            personalRecords = []
+            recordsAsOf = nil
             errorMessage = "Workout history storage is unavailable."
             return
         }
@@ -35,9 +39,13 @@ final class StrengthTrainingAnalyticsViewModel: ObservableObject {
             result = StrengthTrainingAnalytics.evaluate(
                 sessions: sessions, catalog: catalog, asOf: asOf, calendar: calendar
             )
+            personalRecords = StrengthPersonalRecords.evaluate(sessions: sessions, asOf: asOf)
+            recordsAsOf = asOf
         } catch {
             guard !Task.isCancelled else { return }
             result = nil
+            personalRecords = []
+            recordsAsOf = nil
             errorMessage = error.localizedDescription
         }
     }
