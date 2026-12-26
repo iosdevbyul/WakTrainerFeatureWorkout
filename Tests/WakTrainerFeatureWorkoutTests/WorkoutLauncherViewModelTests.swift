@@ -20,6 +20,13 @@ struct WorkoutLauncherViewModelTests {
         #expect(!viewModel.isExpanded)
     }
 
+    @Test("routine library is a launcher destination")
+    func opensRoutineLibrary() {
+        let viewModel = makeViewModel()
+        viewModel.openRoutines()
+        #expect(viewModel.destination == .routines)
+    }
+
     @Test("catalog order is used before personalization exists")
     func catalogFallback() async {
         let viewModel = makeViewModel()

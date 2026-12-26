@@ -101,6 +101,10 @@ final class WorkoutSessionViewModel: ObservableObject {
         [WorkoutExerciseRecord] = []
     @Published private(set) var strengthSets:
         [StrengthSetRecord] = []
+    @Published private(set) var routineExecution: RoutineExecution?
+    @Published private(set) var previousStrengthExercise: PreviousStrengthExercise?
+    @Published private(set) var routineRestTargetSeconds: Int?
+    @Published private(set) var isRestTimerPaused = false
     @Published private(set) var isResting = false
     @Published private(set) var restElapsedTime:
         TimeInterval = 0
@@ -182,6 +186,7 @@ final class WorkoutSessionViewModel: ObservableObject {
     init(
         workout: WorkoutDefinition,
         restoredSession: StoredWorkoutSession? = nil,
+        initialRoutine: WorkoutRoutine? = nil,
         healthKitManager:
             HealthKitManagerProtocol = HealthKitManager(),
         locationManager:
@@ -207,6 +212,7 @@ final class WorkoutSessionViewModel: ObservableObject {
         self.sessionRepository = sessionRepository
         self.timerManager = timerManager
         self.restTimerManager = restTimerManager
+        self.routineExecution = initialRoutine.map { RoutineExecution(plan: $0) }
 
         if let restoredSession {
             restorePersistedSession(
@@ -214,6 +220,10 @@ final class WorkoutSessionViewModel: ObservableObject {
             )
         }
 
+        if workout.category == .strength, activeStrengthExercise == nil,
+           let id = routineExecution?.activeExerciseID {
+            _ = selectRoutineExercise(id)
+        }
         setupSubscriptions()
     }
 
@@ -416,7 +426,7 @@ final class WorkoutSessionViewModel: ObservableObject {
         // Tracking was not stopped on pause. Recovery restarts it above.
         if useSimulation { startSimulation() }
 
-        if isResting {
+        if isResting && !isRestTimerPaused {
             restTimerManager.start()
         }
 
@@ -549,6 +559,79 @@ final class WorkoutSessionViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Routine execution
+
+    var nextRoutineSet: RoutineSet? {
+        guard let id = routineExecution?.activeExerciseID else { return nil }
+        return routineExecution?.target(for: id, completedSets: strengthSets.filter(\.isCompleted).count)
+    }
+
+    func completedRoutineSets(for exercise: RoutineExercise) -> Int {
+        if exercise.matches(exerciseID: activeStrengthExercise?.id, equipment: activeStrengthEquipment) {
+            return strengthSets.filter(\.isCompleted).count
+        }
+        return completedStrengthExerciseRecords.filter {
+            exercise.matches(exerciseID: $0.exerciseID, equipment: $0.strengthEquipment)
+        }.flatMap(\.strengthSets).filter(\.isCompleted).count
+    }
+
+    @discardableResult
+    func selectRoutineExercise(_ id: UUID) -> Bool {
+        guard !isResting,
+              let exercise = routineExecution?.plan.exercises.first(where: { $0.id == id }) else { return false }
+        if exercise.matches(exerciseID: activeStrengthExercise?.id, equipment: activeStrengthEquipment) {
+            routineExecution?.select(id)
+            return true
+        }
+        return beginStrengthExercise(
+            StrengthExerciseDefinition(id: exercise.exerciseID, name: exercise.name,
+                                       supportedEquipment: [exercise.equipment]),
+            equipment: exercise.equipment
+        )
+    }
+
+    func skipActiveRoutineExercise() {
+        guard timerManager.isRunning, !isResting,
+              let id = routineExecution?.activeExerciseID,
+              let plan = routineExecution?.plan else { return }
+        routineExecution?.skip(id)
+        if !strengthSets.isEmpty {
+            finishCurrentStrengthExerciseInternal(endDate: Date())
+        } else {
+            clearActiveStrengthExercise()
+        }
+        let remaining = plan.exercises.first {
+            routineExecution?.skippedExerciseIDs.contains($0.id) == false &&
+                completedRoutineSets(for: $0) < $0.sets.count
+        }
+        if let remaining { _ = selectRoutineExercise(remaining.id) }
+        Task { await saveCheckpoint() }
+    }
+
+    func adjustRoutineRest(by seconds: Int) {
+        guard isResting, let target = routineRestTargetSeconds else { return }
+        routineRestTargetSeconds = min(3600, max(0, target + seconds))
+    }
+
+    func toggleRestTimerPause() {
+        guard isResting, timerManager.isRunning else { return }
+        if isRestTimerPaused { restTimerManager.start() } else { restTimerManager.pause() }
+        isRestTimerPaused.toggle()
+    }
+
+    func loadPreviousStrengthExercise() async {
+        previousStrengthExercise = nil
+        guard let id = activeStrengthExercise?.id, let equipment = activeStrengthEquipment,
+              let sessionRepository else { return }
+        let sessions = try? await sessionRepository.fetchSessions()
+        guard !Task.isCancelled, activeStrengthExercise?.id == id,
+              activeStrengthEquipment == equipment else { return }
+        previousStrengthExercise = PreviousStrengthExerciseLookup.find(
+            exerciseID: id, equipment: equipment, in: sessions ?? [], excluding: sessionID,
+            before: sessionStartDate ?? Date()
+        )
+    }
+
     // MARK: - Strength Exercise Flow
 
     @discardableResult
@@ -559,6 +642,7 @@ final class WorkoutSessionViewModel: ObservableObject {
             StrengthEquipment
     ) -> Bool {
         guard workout.category == .strength,
+              routineExecution == nil || !isResting,
               exercise.supportedEquipment
                 .contains(equipment) else {
             return false
@@ -596,6 +680,16 @@ final class WorkoutSessionViewModel: ObservableObject {
             exercise
         activeStrengthEquipment =
             equipment
+        previousStrengthExercise = nil
+        routineRestTargetSeconds = nil
+        isRestTimerPaused = false
+        if let match = routineExecution?.plan.exercises.first(where: {
+            $0.matches(exerciseID: exercise.id, equipment: equipment)
+        }) {
+            routineExecution?.select(match.id)
+        } else {
+            routineExecution?.activeExerciseID = nil
+        }
 
         if timerState != .idle {
             Task {
@@ -644,12 +738,13 @@ final class WorkoutSessionViewModel: ObservableObject {
             return false
         }
 
+        let plannedRest = nextRoutineSet?.restSeconds
         let normalizedWeight:
             Double?
 
         if equipment.requiresWeightInput {
             guard let weightKilograms,
-                  weightKilograms > 0 else {
+                  weightKilograms.isFinite, weightKilograms > 0 else {
                 return false
             }
 
@@ -662,7 +757,7 @@ final class WorkoutSessionViewModel: ObservableObject {
         strengthSets.append(
             StrengthSetRecord(
                 setNumber:
-                    strengthSets.count + 1,
+                    nextStrengthSetNumber,
                 weightKilograms:
                     normalizedWeight,
                 repetitions:
@@ -679,6 +774,8 @@ final class WorkoutSessionViewModel: ObservableObject {
             restTimerManager.start()
         }
         isResting = startRest
+        isRestTimerPaused = false
+        routineRestTargetSeconds = startRest ? plannedRest : nil
 
         Task {
             await saveCheckpoint()
@@ -693,6 +790,18 @@ final class WorkoutSessionViewModel: ObservableObject {
         weightKilograms: Double?,
         repetitions: Int,
         isWarmup: Bool
+    ) -> Bool {
+        updateStrengthSet(id: id, weightKilograms: weightKilograms, repetitions: repetitions,
+                          isWarmup: isWarmup, effort: strengthSets.first(where: { $0.id == id })?.effort)
+    }
+
+    @discardableResult
+    func updateStrengthSet(
+        id: UUID,
+        weightKilograms: Double?,
+        repetitions: Int,
+        isWarmup: Bool,
+        effort: StrengthSetEffort?
     ) -> Bool {
         guard workout.category == .strength,
               timerManager.state != .idle,
@@ -711,6 +820,7 @@ final class WorkoutSessionViewModel: ObservableObject {
         }
         strengthSets[index].repetitions = repetitions
         strengthSets[index].isWarmup = isWarmup
+        strengthSets[index].effort = effort
 
         Task { await saveCheckpoint() }
         return true
@@ -724,6 +834,12 @@ final class WorkoutSessionViewModel: ObservableObject {
             return false
         }
 
+        if isResting && index == strengthSets.count - 1 {
+            restTimerManager.stop()
+            isResting = false
+            isRestTimerPaused = false
+            routineRestTargetSeconds = nil
+        }
         strengthSets.remove(at: index)
 
         Task { await saveCheckpoint() }
@@ -753,6 +869,8 @@ final class WorkoutSessionViewModel: ObservableObject {
             completedRestDuration
 
         isResting = false
+        routineRestTargetSeconds = nil
+        isRestTimerPaused = false
 
         Task {
             await saveCheckpoint()
@@ -762,7 +880,7 @@ final class WorkoutSessionViewModel: ObservableObject {
     }
 
     var nextStrengthSetNumber: Int {
-        strengthSets.count + 1
+        (strengthSets.map(\.setNumber).max() ?? 0) + 1
     }
 
     var lastStrengthSet:
@@ -817,6 +935,10 @@ final class WorkoutSessionViewModel: ObservableObject {
         isResting = false
         activeStrengthExercise = nil
         activeStrengthEquipment = nil
+        routineExecution?.activeExerciseID = nil
+        previousStrengthExercise = nil
+        routineRestTargetSeconds = nil
+        isRestTimerPaused = false
         activeStrengthExerciseStartDate = nil
         activeStrengthRecordID = UUID()
         strengthSets = []
@@ -1006,6 +1128,7 @@ final class WorkoutSessionViewModel: ObservableObject {
             session.health.summary
 
         sessionID = session.id
+        routineExecution = session.routineExecution
         sessionStartDate =
             session.timing.startDate
         completedPauseIntervals = session.timing.pauseIntervals
@@ -1595,7 +1718,7 @@ final class WorkoutSessionViewModel: ObservableObject {
                 workoutID:
                     workout.id,
                 name:
-                    workout.name,
+                    routineExecution?.plan.name ?? workout.name,
                 category:
                     workout.category
                         .rawValue,
@@ -1633,7 +1756,8 @@ final class WorkoutSessionViewModel: ObservableObject {
             exerciseRecords:
                 exerciseRecords,
             health: healthData,
-            route: routePoints
+            route: routePoints,
+            routineExecution: routineExecution
         )
     }
 

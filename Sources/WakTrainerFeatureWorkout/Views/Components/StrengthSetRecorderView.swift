@@ -1,4 +1,5 @@
 import WakTrainerCoreModels
+import WakTrainerDomainWorkout
 import SwiftUI
 import UIKit
 
@@ -11,6 +12,7 @@ struct StrengthSetRecorderView: View {
     @State private var weightText = ""
     @State private var repetitionsText = ""
     @State private var isWarmup = false
+    @State private var effort: StrengthSetEffort?
     @State private var editingSet: StrengthSetRecord?
     @AppStorage("WakTrainer.strength.trackRest") private var trackRest = false
     @FocusState private var focusedInput: SetInput?
@@ -28,6 +30,10 @@ struct StrengthSetRecorderView: View {
             header
                 .contentShape(Rectangle())
                 .onTapGesture { focusedInput = nil }
+
+            if let previous = viewModel.previousStrengthExercise {
+                previousWorkout(previous)
+            }
 
             if !viewModel.strengthSets
                 .isEmpty {
@@ -59,6 +65,7 @@ struct StrengthSetRecorderView: View {
             fillPreviousSet()
         }
         .onAppear { fillPreviousSet() }
+        .task(id: exerciseKey) { await viewModel.loadPreviousStrengthExercise() }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -67,23 +74,38 @@ struct StrengthSetRecorderView: View {
         }
         .sheet(item: $editingSet) { set in
             StrengthSetEditSheet(set: set, weightUnit: weightUnit,
-                                 requiresWeight: requiresWeightInput) { weight, reps, warmup in
+                                 requiresWeight: requiresWeightInput) { weight, reps, warmup, effort in
                 viewModel.updateStrengthSet(id: set.id, weightKilograms: weight,
-                                            repetitions: reps, isWarmup: warmup)
+                                            repetitions: reps, isWarmup: warmup, effort: effort)
             } onDelete: {
                 viewModel.deleteStrengthSet(id: set.id)
             }
         }
-        .onChange(
-            of:
-                viewModel
-                    .activeStrengthExercise?
-                    .id
-        ) {
-            weightText = ""
-            repetitionsText = ""
-            isWarmup = false
+        .onChange(of: exerciseKey) {
+            effort = nil
+            fillPreviousSet()
         }
+    }
+
+    private var exerciseKey: String {
+        (viewModel.activeStrengthExercise?.id ?? "") + "|" +
+            (viewModel.activeStrengthEquipment?.rawValue ?? "")
+    }
+
+    private func previousWorkout(_ previous: PreviousStrengthExercise) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Previous Workout · \(previous.date.formatted(date: .abbreviated, time: .omitted))")
+                .font(.caption.weight(.semibold))
+            ForEach(previous.sets) { set in
+                HStack {
+                    Text("Set \(set.setNumber): \(setDescription(set))")
+                    Spacer()
+                    if let rpe = set.effort?.rpe { Text("RPE \(rpe, specifier: "%.1f")") }
+                    if let rir = set.effort?.rir { Text("RIR \(rir)") }
+                }.font(.caption)
+            }
+        }
+        .foregroundStyle(.secondary)
     }
 
     private var header:
@@ -209,8 +231,19 @@ struct StrengthSetRecorderView: View {
                 )
             }
 
-            Toggle("Track Rest Between Sets", isOn: $trackRest)
-                .font(.subheadline)
+            if let target = viewModel.nextRoutineSet {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Planned: \(target.kind.displayName) · \(target.repetitions) reps · \(target.restSeconds)s rest")
+                    if let rpe = target.effort?.rpe { Text("Target RPE \(rpe, specifier: "%.1f")") }
+                    if let rir = target.effort?.rir { Text("Target RIR \(rir)") }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Toggle("Track Rest Between Sets", isOn: $trackRest)
+                    .font(.subheadline)
+            }
+            RoutineEffortPicker(title: "Actual effort", effort: $effort)
 
             Toggle(
                 "Warm-up Set",
@@ -266,6 +299,18 @@ struct StrengthSetRecorderView: View {
                 )
             }
 
+            if let target = viewModel.routineRestTargetSeconds {
+                Text(viewModel.restElapsedTime >= Double(target) ? "Rest target reached" :
+                     "\(max(0, target - Int(viewModel.restElapsedTime)))s remaining")
+                    .font(.subheadline.monospacedDigit())
+                HStack {
+                    Button("−15s") { viewModel.adjustRoutineRest(by: -15) }
+                    Button(viewModel.isRestTimerPaused ? "Resume Rest" : "Pause Rest") {
+                        viewModel.toggleRestTimerPause()
+                    }.disabled(viewModel.timerState != .running)
+                    Button("+15s") { viewModel.adjustRoutineRest(by: 15) }
+                }.buttonStyle(.bordered)
+            }
             Button {
                 viewModel
                     .finishRestAndStartNextSet()
@@ -340,7 +385,7 @@ struct StrengthSetRecorderView: View {
         if requiresWeightInput {
             guard let weight =
                     parsedWeight,
-                  weight > 0 else {
+                  weight.isFinite, weight > 0 else {
                 return false
             }
         }
@@ -381,7 +426,8 @@ struct StrengthSetRecorderView: View {
                         repetitions,
                     isWarmup:
                         isWarmup,
-                    startRest: trackRest
+                    startRest: viewModel.nextRoutineSet.map { $0.restSeconds > 0 } ?? trackRest,
+                    effort: effort
                 )
 
         guard didRecord else {
@@ -389,10 +435,17 @@ struct StrengthSetRecorderView: View {
         }
 
         focusedInput = nil
+        effort = nil
         fillPreviousSet()
     }
 
     private func fillPreviousSet() {
+        if let target = viewModel.nextRoutineSet {
+            weightText = target.weightKilograms.map { String(format: "%.1f", weightUnit.fromKilograms($0)) } ?? ""
+            repetitionsText = String(target.repetitions)
+            isWarmup = target.kind == .warmup
+            return
+        }
         guard let previous = viewModel.strengthSets.last else {
             weightText = ""
             repetitionsText = ""
@@ -456,16 +509,17 @@ private struct StrengthSetEditSheet: View {
     let set: StrengthSetRecord
     let weightUnit: WorkoutWeightUnit
     let requiresWeight: Bool
-    let onSave: (Double?, Int, Bool) -> Bool
+    let onSave: (Double?, Int, Bool, StrengthSetEffort?) -> Bool
     let onDelete: () -> Bool
     @State private var showDeleteConfirmation = false
 
     @State private var weight: String
     @State private var reps: String
     @State private var warmup: Bool
+    @State private var effort: StrengthSetEffort?
 
     init(set: StrengthSetRecord, weightUnit: WorkoutWeightUnit,
-         requiresWeight: Bool, onSave: @escaping (Double?, Int, Bool) -> Bool,
+         requiresWeight: Bool, onSave: @escaping (Double?, Int, Bool, StrengthSetEffort?) -> Bool,
          onDelete: @escaping () -> Bool) {
         self.set = set
         self.weightUnit = weightUnit
@@ -477,6 +531,7 @@ private struct StrengthSetEditSheet: View {
         } ?? "")
         _reps = State(initialValue: set.repetitions.map(String.init) ?? "")
         _warmup = State(initialValue: set.isWarmup)
+        _effort = State(initialValue: set.effort)
     }
 
     var body: some View {
@@ -488,6 +543,7 @@ private struct StrengthSetEditSheet: View {
                 }
                 TextField("Repetitions", text: $reps).keyboardType(.numberPad)
                 Toggle("Warm-up Set", isOn: $warmup)
+                RoutineEffortPicker(title: "Actual effort", effort: $effort)
                 Section {
                     Button("Delete Set", role: .destructive) {
                         showDeleteConfirmation = true
@@ -510,7 +566,7 @@ private struct StrengthSetEditSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         if let count = Int(reps),
-                           onSave(parsedWeight, count, warmup) {
+                           onSave(parsedWeight, count, warmup, effort) {
                             dismiss()
                         }
                     }

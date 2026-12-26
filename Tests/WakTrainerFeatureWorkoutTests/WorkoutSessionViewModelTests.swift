@@ -330,6 +330,28 @@ struct WorkoutSessionViewModelTests {
     }
 
     @Test
+    func actualEffortCanBeChangedAndRemovedWithoutChangingOtherSets() async throws {
+        let viewModel = makeStrengthViewModel()
+        let firstEffort = try #require(StrengthSetEffort(rpe: 8))
+        let revisedEffort = try #require(StrengthSetEffort(rir: 2))
+        #expect(viewModel.beginStrengthExercise(squatDefinition, equipment: .barbell))
+        await viewModel.startWorkout()
+        #expect(viewModel.recordStrengthSet(weightKilograms: 80, repetitions: 8, effort: firstEffort))
+        #expect(viewModel.recordStrengthSet(weightKilograms: 80, repetitions: 7, effort: firstEffort))
+        let first = try #require(viewModel.strengthSets.first)
+        let second = try #require(viewModel.strengthSets.last)
+        #expect(viewModel.updateStrengthSet(id: first.id, weightKilograms: 85,
+                                          repetitions: 9, isWarmup: false, effort: revisedEffort))
+        #expect(viewModel.updateStrengthSet(id: second.id, weightKilograms: 80,
+                                          repetitions: 7, isWarmup: false, effort: nil))
+        let session = await viewModel.finishWorkout()
+        let sets = try #require(session.exerciseRecords.first?.strengthSets)
+        #expect(sets.first?.effort == revisedEffort)
+        #expect(sets.first?.repetitions == 9)
+        #expect(sets.last?.effort == nil)
+    }
+
+    @Test
     func strengthWorkoutStoresMultipleExercisesInOneSession() async throws {
         let viewModel = makeStrengthViewModel()
 
@@ -796,6 +818,73 @@ struct WorkoutSessionViewModelTests {
         #expect(!viewModel.isResting)
 
         _ = await viewModel.finishWorkout()
+    }
+
+    @Test
+    func routineExecutionKeepsPlanSeparateFromActualSetsAndSkips() async throws {
+        let squat = RoutineExercise(exerciseID: "squat", name: "Squat",
+            equipment: .barbell, sets: [
+                RoutineSet(repetitions: 10, weightKilograms: 80,
+                           effort: StrengthSetEffort(rir: 2), restSeconds: 60),
+                RoutineSet(repetitions: 8, weightKilograms: 85)
+            ])
+        let bench = RoutineExercise(exerciseID: "bench_press", name: "Bench Press",
+            equipment: .barbell, sets: [RoutineSet(repetitions: 10)])
+        var routine = WorkoutRoutine(name: "Strength plan", exercises: [squat, bench])
+        let viewModel = WorkoutSessionViewModel(
+            workout: strengthWorkout, initialRoutine: routine,
+            healthKitManager: MockHealthKitManager(snapshot: HealthSnapshot(),
+                                                   finalHealthData: WorkoutHealthData()),
+            locationManager: MockWorkoutLocationManager(),
+            timerManager: TimerManager(), restTimerManager: TimerManager()
+        )
+        #expect(viewModel.activeStrengthExercise?.id == "squat")
+        #expect(viewModel.nextRoutineSet?.repetitions == 10)
+        routine.exercises[0].sets[0].repetitions = 3
+        await viewModel.startWorkout()
+        #expect(viewModel.recordStrengthSet(weightKilograms: 75, repetitions: 9,
+                                            startRest: true, effort: StrengthSetEffort(rpe: 8)))
+        #expect(viewModel.routineRestTargetSeconds == 60)
+        viewModel.adjustRoutineRest(by: 15)
+        #expect(viewModel.routineRestTargetSeconds == 75)
+        #expect(!viewModel.selectRoutineExercise(bench.id))
+        #expect(viewModel.finishRestAndStartNextSet())
+        #expect(viewModel.nextRoutineSet?.repetitions == 8)
+        viewModel.skipActiveRoutineExercise()
+        #expect(viewModel.activeStrengthExercise?.id == "bench_press")
+        #expect(viewModel.routineExecution?.skippedExerciseIDs == [squat.id])
+        #expect(viewModel.recordStrengthSet(weightKilograms: 40, repetitions: 10))
+        let session = await viewModel.finishWorkout()
+        #expect(session.routineExecution?.plan.exercises[0].sets[0].repetitions == 10)
+        #expect(session.exerciseRecords.first?.strengthSets.first?.repetitions == 9)
+        #expect(session.exerciseRecords.first?.strengthSets.first?.effort?.rpe == 8)
+        #expect(session.exerciseRecords.last?.strengthSets.first?.effort == nil)
+        #expect(session.routineExecution?.skippedExerciseIDs == [squat.id])
+    }
+
+    @Test
+    func restoresPlannedExerciseWithoutRecordedSets() {
+        let routine = WorkoutRoutine(name: "Plan", exercises: [
+            RoutineExercise(exerciseID: "squat", name: "Squat", equipment: .barbell,
+                            sets: [RoutineSet(repetitions: 12)])
+        ])
+        let session = WorkoutSession(
+            workout: WorkoutIdentity(workoutID: "strength_training", name: "Plan",
+                                     category: "strength", type: .staticWorkout),
+            timing: WorkoutTiming(startDate: Date(), activeDuration: 10),
+            routineExecution: RoutineExecution(plan: routine)
+        )
+        let stored = StoredWorkoutSession(session: session, persistenceState: .inProgress,
+                                          syncState: .pending, updatedAt: Date())
+        let viewModel = WorkoutSessionViewModel(
+            workout: strengthWorkout, restoredSession: stored,
+            healthKitManager: MockHealthKitManager(snapshot: HealthSnapshot(),
+                                                   finalHealthData: WorkoutHealthData()),
+            locationManager: MockWorkoutLocationManager()
+        )
+        #expect(viewModel.activeStrengthExercise?.id == "squat")
+        #expect(viewModel.strengthSets.isEmpty)
+        #expect(viewModel.nextRoutineSet?.repetitions == 12)
     }
 
     private var strengthWorkout:

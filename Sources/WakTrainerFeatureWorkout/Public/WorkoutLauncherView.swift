@@ -17,6 +17,7 @@ public struct WorkoutLauncherView: View {
         (any WorkoutSessionRepository)?
     private let preferenceStore:
         any WorkoutLauncherPreferenceStore
+    private let routineRepository: (any WorkoutRoutineRepository)?
     private let resumeRequestID: UUID?
     private let onFinished:
         (WorkoutSession) -> Void
@@ -54,6 +55,7 @@ public struct WorkoutLauncherView: View {
             sessionRepository
         self.preferenceStore =
             preferenceStore
+        self.routineRepository = try? FileWorkoutRoutineRepository(ownerUserID: ownerUserID)
         self.onFinished =
             onFinished
         self.onWorkoutUpdate = onWorkoutUpdate
@@ -282,6 +284,16 @@ private extension WorkoutLauncherView {
                     .secondary
                 )
             }
+
+            Button {
+                viewModel.openRoutines()
+            } label: {
+                Text("Workout Routines")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.bordered)
 
             Button {
                 viewModel.openCatalog()
@@ -534,6 +546,18 @@ private extension WorkoutLauncherView {
                     )
                 },
                 onWorkoutUpdate: onWorkoutUpdate
+            )
+
+        case .routines:
+            WorkoutRoutineFlowView(
+                repository: routineRepository, sessionRepository: sessionRepository,
+                preferenceStore: preferenceStore, weightUnit: weightUnit,
+                maximumHeartRate: maximumHeartRate, strengthLocationPolicy: strengthLocationPolicy,
+                onCancel: { viewModel.dismissWorkoutFlow() },
+                onFinished: { session in
+                    viewModel.dismissWorkoutFlow()
+                    onFinished(session)
+                }, onWorkoutUpdate: onWorkoutUpdate
             )
 
         case .catalog:
