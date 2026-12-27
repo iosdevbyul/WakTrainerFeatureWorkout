@@ -38,6 +38,16 @@ struct WorkoutReportView: View {
                     routineProgressSection(progress)
                 }
 
+                if let achievement = RoutineHistoryAnalytics.summarize(viewModel.session) {
+                    reportSection(title: "Target Achievement") {
+                        VStack(alignment: .leading, spacing: 12) {
+                            RoutineAchievementMetricsView(counts: achievement.counts)
+                            Text("Verified achievement covers comparable working sets only. This compares recorded repetitions and planned load, not effort or technique.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
                 if hasHeartData {
                     heartSection
                 }
