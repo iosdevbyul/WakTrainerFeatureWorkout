@@ -245,6 +245,7 @@ struct WorkoutHistoryViewModelTests {
         let model = StrengthTrainingAnalyticsViewModel(sessionRepository: repository)
         await model.load(asOf: start.addingTimeInterval(3600))
         #expect(model.result?.exercises.first?.points.first?.maximumWeightKilograms == 80)
+        #expect(model.personalRecords.first?.series.first { $0.metric == .heaviestLoad }?.best?.value == 80)
         #expect(model.errorMessage == nil)
         session.exerciseRecords[0].strengthSets[0].weightKilograms = 85
         repository.allSessions = [
@@ -254,6 +255,11 @@ struct WorkoutHistoryViewModelTests {
         await model.load(asOf: start.addingTimeInterval(3600))
         #expect(model.result?.exercises.first?.points.first?.maximumWeightKilograms == 85)
         #expect(model.result?.exercises.first?.points.first?.loggedVolumeKilograms == 850)
+        #expect(model.personalRecords.first?.series.first { $0.metric == .heaviestLoad }?.best?.value == 85)
+        #expect(model.personalRecords.first?.series.first { $0.metric == .heaviestLoad }?.events.count == 1)
+        repository.allSessions = []
+        await model.load(asOf: start.addingTimeInterval(3600))
+        #expect(model.personalRecords.isEmpty)
     }
 
     @Test("analytics reports missing account-scoped storage")

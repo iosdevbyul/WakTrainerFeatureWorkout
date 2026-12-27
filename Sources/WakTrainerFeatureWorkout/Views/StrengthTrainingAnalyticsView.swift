@@ -133,7 +133,7 @@ struct StrengthTrainingAnalyticsView: View {
             }
 
             Divider()
-            Text("Personal Records").font(.headline)
+            Text("Workout Bests").font(.headline)
             ForEach(StrengthProgressMetric.allCases, id: \.self) { kind in
                 let record = exercise.bestPoint(for: kind)
                 HStack {
@@ -151,6 +151,20 @@ struct StrengthTrainingAnalyticsView: View {
             }
             Text("All-time recorded bests for this exercise and equipment. Volume uses logged external load × repetitions. Estimated 1RM uses recorded sets of 1–10 repetitions and is not a tested maximum.")
                 .font(.caption).foregroundStyle(.secondary)
+
+            if let records = viewModel.personalRecords.first(where: { $0.key == exercise.key }) {
+                NavigationLink {
+                    StrengthPersonalRecordsView(exerciseName: exercise.name, records: records,
+                                                asOf: viewModel.recordsAsOf ?? Date())
+                } label: {
+                    Text("View Set Personal Records")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Text("No comparable set-level records for this exercise.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
